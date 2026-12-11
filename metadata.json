@@ -1,0 +1,8 @@
+{
+  "name": "Ôn HSG 9: Idioms, Word Formation & Writing",
+  "description": "Ứng dụng ôn thi Học sinh giỏi Tiếng Anh lớp 9 với 3 phần đồng bộ chuẩn di động: 100 Idioms, 340 họ từ Word Formation và 180 câu viết lại câu Writing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

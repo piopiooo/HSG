@@ -1,0 +1,195 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 180 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'kimhongaluoi@gmail.com';
+    }
+
+    function isTeacher() {
+      return isAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher'
+      );
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.role in ['student', 'teacher']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudentProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'studentSlug', 'studentName', 'studentClass', 'roomCode',
+          'idiomsMastered', 'wfMastered', 'wrAttempted', 'wrCorrect',
+          'totalXp', 'streak', 'lastActiveDay', 'wfWrongRoots', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'studentSlug', 'studentName', 'studentClass', 'roomCode',
+          'idiomsMastered', 'wfMastered', 'wrAttempted', 'wrCorrect',
+          'totalXp', 'streak', 'lastActiveDay', 'wfWrongRoots', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.studentSlug is string && data.studentSlug.size() >= 1 && data.studentSlug.size() <= 48 && data.studentSlug.matches('^[a-z0-9_]+$')
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 60
+        && data.studentClass is string && data.studentClass.size() <= 30
+        && data.roomCode is string && data.roomCode.size() >= 2 && data.roomCode.size() <= 24 && data.roomCode.matches('^[A-Z0-9_\\-]+$')
+        && data.idiomsMastered is int && data.idiomsMastered >= 0 && data.idiomsMastered <= 100
+        && data.wfMastered is int && data.wfMastered >= 0 && data.wfMastered <= 340
+        && data.wrAttempted is int && data.wrAttempted >= 0 && data.wrAttempted <= 180
+        && data.wrCorrect is int && data.wrCorrect >= 0 && data.wrCorrect <= 180 && data.wrCorrect <= data.wrAttempted
+        && data.totalXp is int && data.totalXp >= 0 && data.totalXp <= 1000000
+        && data.streak is int && data.streak >= 0 && data.streak <= 3650
+        && data.lastActiveDay is string && data.lastActiveDay.size() == 10 && data.lastActiveDay.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.wfWrongRoots is list && data.wfWrongRoots.size() <= 15
+        && (data.wfWrongRoots.size() == 0 || (data.wfWrongRoots[0] is string && data.wfWrongRoots[0].size() <= 40))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDailyLog(data) {
+      return data.keys().hasAll([
+          'uid', 'profileId', 'studentSlug', 'studentName', 'studentClass', 'roomCode',
+          'day', 'idN', 'idR', 'wfN', 'wfR', 'wrN', 'wrR', 'xp', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'profileId', 'studentSlug', 'studentName', 'studentClass', 'roomCode',
+          'day', 'idN', 'idR', 'wfN', 'wfR', 'wrN', 'wrR', 'xp', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.profileId is string && data.profileId.size() >= 3 && data.profileId.size() <= 180 && data.profileId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.studentSlug is string && data.studentSlug.size() >= 1 && data.studentSlug.size() <= 48 && data.studentSlug.matches('^[a-z0-9_]+$')
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 60
+        && data.studentClass is string && data.studentClass.size() <= 30
+        && data.roomCode is string && data.roomCode.size() >= 2 && data.roomCode.size() <= 24 && data.roomCode.matches('^[A-Z0-9_\\-]+$')
+        && data.day is string && data.day.size() == 10 && data.day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.idN is int && data.idN >= 0 && data.idN <= 10000
+        && data.idR is int && data.idR >= 0 && data.idR <= data.idN
+        && data.wfN is int && data.wfN >= 0 && data.wfN <= 10000
+        && data.wfR is int && data.wfR >= 0 && data.wfR <= data.wfN
+        && data.wrN is int && data.wrN >= 0 && data.wrN <= 10000
+        && data.wrR is int && data.wrR >= 0 && data.wrR <= data.wrN
+        && data.xp is int && data.xp >= 0 && data.xp <= 200000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isVerifiedUser() && (userId == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && (incoming().role == 'student' || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            userId == request.auth.uid
+            && incoming().role == existing().role
+            && incoming().email == existing().email
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /studentProfiles/{profileId} {
+      allow get: if isVerifiedUser() && (existing().uid == request.auth.uid || isTeacher());
+      allow list: if isVerifiedUser() && (isTeacher() || resource.data.uid == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(profileId)
+        && isValidStudentProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && profileId == (request.auth.uid + '__' + incoming().studentSlug)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(profileId)
+        && isValidStudentProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().studentSlug == existing().studentSlug
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().uid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+            'studentName', 'studentClass', 'roomCode',
+            'idiomsMastered', 'wfMastered', 'wrAttempted', 'wrCorrect',
+            'totalXp', 'streak', 'lastActiveDay', 'wfWrongRoots', 'updatedAt'
+          ]))
+          || isTeacher()
+        );
+      allow delete: if isAdmin();
+    }
+
+    match /studentDailyLogs/{logId} {
+      allow get: if isVerifiedUser() && (existing().uid == request.auth.uid || isTeacher());
+      allow list: if isVerifiedUser() && (isTeacher() || resource.data.uid == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(logId)
+        && isValidDailyLog(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().profileId == (request.auth.uid + '__' + incoming().studentSlug)
+        && logId == (request.auth.uid + '__' + incoming().studentSlug + '__' + incoming().day)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(logId)
+        && isValidDailyLog(incoming())
+        && incoming().uid == existing().uid
+        && incoming().profileId == existing().profileId
+        && incoming().studentSlug == existing().studentSlug
+        && incoming().day == existing().day
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().uid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+            'studentName', 'studentClass', 'roomCode',
+            'idN', 'idR', 'wfN', 'wfR', 'wrN', 'wrR', 'xp', 'updatedAt'
+          ]))
+          || isTeacher()
+        );
+      allow delete: if isAdmin();
+    }
+  }
+}
