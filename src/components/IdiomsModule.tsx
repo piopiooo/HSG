@@ -3,12 +3,15 @@ import { Check, ChevronDown, Eye, RotateCcw, X } from "lucide-react";
 import { IDIOMS_DATA } from "../data/idioms";
 import type { IdiomBoxes } from "../types";
 import { loadIdiomBoxes, saveIdiomBoxes } from "../utils/storage";
+import type { AccentCode } from "../utils/speech";
 import { ModuleShell, type KpiStat, type SegmentedTab } from "./ModuleShell";
+import { SpeakButton, WordPhoneticInline } from "./SpeakControls";
 
 type IdiomMode = "list" | "card" | "fill" | "quiz";
 
 interface IdiomsModuleProps {
   studentName: string;
+  accent: AccentCode;
   onLog: (module: "id", ok: boolean) => void;
 }
 
@@ -55,7 +58,7 @@ function shuffleArray<T>(arr: T[]): T[] {
   return copy;
 }
 
-export function IdiomsModule({ studentName, onLog }: IdiomsModuleProps) {
+export function IdiomsModule({ studentName, accent, onLog }: IdiomsModuleProps) {
   const [boxes, setBoxes] = useState<IdiomBoxes>(() => loadIdiomBoxes(studentName));
   const [mode, setMode] = useState<IdiomMode>("list");
   const [topicFilter, setTopicFilter] = useState<string>("");
@@ -77,6 +80,10 @@ export function IdiomsModule({ studentName, onLog }: IdiomsModuleProps) {
   // Quiz mode state
   const [quizOptions, setQuizOptions] = useState<number[]>([]);
   const [quizSelected, setQuizSelected] = useState<number | null>(null);
+
+  // Audio gate state
+  const [hasListened, setHasListened] = useState(false);
+  const [isListeningNow, setIsListeningNow] = useState(false);
 
   const topics = useMemo(
     () => Array.from(new Set(IDIOMS_DATA.map((item) => item.t))),
@@ -117,6 +124,8 @@ export function IdiomsModule({ studentName, onLog }: IdiomsModuleProps) {
       setFillInput("");
       setFillChecked(null);
       setQuizSelected(null);
+      setHasListened(false);
+      setIsListeningNow(false);
 
       if (targetMode === "quiz") {
         const item = IDIOMS_DATA[nextIdx];
@@ -195,6 +204,7 @@ export function IdiomsModule({ studentName, onLog }: IdiomsModuleProps) {
 
   const handleCheckFill = () => {
     if (fillChecked) {
+      if (!hasListened) return;
       gradeCurrent(fillChecked.ok);
       return;
     }
@@ -211,10 +221,6 @@ export function IdiomsModule({ studentName, onLog }: IdiomsModuleProps) {
   const handleSelectQuiz = (idx: number) => {
     if (quizSelected !== null) return;
     setQuizSelected(idx);
-    const ok = idx === currentIdx;
-    setTimeout(() => {
-      gradeCurrent(ok);
-    }, ok ? 650 : 1600);
   };
 
   return (
@@ -288,18 +294,21 @@ export function IdiomsModule({ studentName, onLog }: IdiomsModuleProps) {
                         const item = IDIOMS_DATA[idx];
                         const box = boxes[idx] || 0;
                         return (
-                          <li key={idx} className="px-4 py-3 space-y-0.5">
-                            <div className="flex items-baseline justify-between gap-2">
-                              <span className="font-semibold text-sm text-slate-900 dark:text-white">
-                                {item.i}
-                              </span>
-                              <span className="font-mono text-[11px] text-slate-400 shrink-0 tabular-nums">
-                                Hộp {box}
-                              </span>
+                          <li key={idx} className="px-4 py-3 flex items-center justify-between gap-3">
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex items-baseline gap-2 flex-wrap">
+                                <span className="font-semibold text-sm text-slate-900 dark:text-white">
+                                  {item.i}
+                                </span>
+                                <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                                  · Hộp {box}
+                                </span>
+                              </div>
+                              <p className="text-xs text-slate-600 dark:text-slate-400">
+                                {item.m}
+                              </p>
                             </div>
-                            <p className="text-xs text-slate-600 dark:text-slate-400">
-                              {item.m}
-                            </p>
+                            <SpeakButton text={item.i} accent={accent} compact />
                           </li>
                         );
                       })}
@@ -323,8 +332,23 @@ export function IdiomsModule({ studentName, onLog }: IdiomsModuleProps) {
             </div>
 
             {cardFlipped && (
-              <div className="font-display text-2xl sm:text-3xl font-bold text-emerald-700 dark:text-emerald-400 leading-snug">
-                {activeItem.i}
+              <div className="space-y-2.5">
+                <div className="font-display text-2xl sm:text-3xl font-bold text-emerald-700 dark:text-emerald-400 leading-snug">
+                  {activeItem.i}
+                </div>
+                <div className="flex justify-center">
+                  <SpeakButton
+                    text={activeItem.i}
+                    accent={accent}
+                    label={hasListened ? "Nghe lại" : "Nghe phát âm"}
+                    pulse={!hasListened}
+                    onListenStart={() => setIsListeningNow(true)}
+                    onListenEnd={() => {
+                      setIsListeningNow(false);
+                      setHasListened(true);
+                    }}
+                  />
+                </div>
               </div>
             )}
 
@@ -349,23 +373,34 @@ export function IdiomsModule({ studentName, onLog }: IdiomsModuleProps) {
               Lật thẻ xem đáp án
             </button>
           ) : (
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => gradeCurrent(false)}
-                className="min-h-[48px] rounded-xl bg-rose-600 hover:bg-rose-700 active:scale-[0.99] text-white font-bold text-sm flex items-center justify-center gap-1.5 transition-all"
-              >
-                <RotateCcw className="w-4 h-4" />
-                Chưa nhớ
-              </button>
-              <button
-                type="button"
-                onClick={() => gradeCurrent(true)}
-                className="min-h-[48px] rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-bold text-sm flex items-center justify-center gap-1.5 transition-all"
-              >
-                <Check className="w-4 h-4" />
-                Đã nhớ
-              </button>
+            <div className="space-y-2">
+              {!hasListened && (
+                <p className="text-xs font-medium text-center text-amber-700 dark:text-amber-400">
+                  {isListeningNow
+                    ? "Đang phát âm thanh..."
+                    : "Bấm Nghe phát âm ở trên trước khi chuyển thẻ tiếp theo"}
+                </p>
+              )}
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  disabled={!hasListened}
+                  onClick={() => gradeCurrent(false)}
+                  className="min-h-[48px] rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.99] text-white font-bold text-sm flex items-center justify-center gap-1.5 transition-all"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  Chưa nhớ
+                </button>
+                <button
+                  type="button"
+                  disabled={!hasListened}
+                  onClick={() => gradeCurrent(true)}
+                  className="min-h-[48px] rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.99] text-white font-bold text-sm flex items-center justify-center gap-1.5 transition-all"
+                >
+                  <Check className="w-4 h-4" />
+                  Đã nhớ
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -426,41 +461,65 @@ export function IdiomsModule({ studentName, onLog }: IdiomsModuleProps) {
 
               {fillChecked && (
                 <div
-                  className={`p-3 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+                  className={`p-3 rounded-xl border text-xs font-semibold space-y-2 ${
                     fillChecked.ok
                       ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300"
                       : "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-300"
                   }`}
                 >
-                  {fillChecked.ok ? (
-                    <>
-                      <Check className="w-4 h-4 shrink-0" />
-                      <span>Chính xác!</span>
-                    </>
-                  ) : (
-                    <>
-                      <X className="w-4 h-4 shrink-0" />
-                      <span>
-                        Chưa đúng. Đáp án chuẩn:{" "}
-                        <span className="font-mono font-bold underline">
-                          {fillChecked.answer}
-                        </span>
-                      </span>
-                    </>
-                  )}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      {fillChecked.ok ? (
+                        <>
+                          <Check className="w-4 h-4 shrink-0" />
+                          <span>Chính xác!</span>
+                        </>
+                      ) : (
+                        <>
+                          <X className="w-4 h-4 shrink-0" />
+                          <span>
+                            Chưa đúng. Đáp án chuẩn:{" "}
+                            <span className="font-mono font-bold underline">
+                              {fillChecked.answer}
+                            </span>
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    <SpeakButton
+                      text={activeItem.i}
+                      accent={accent}
+                      compact
+                      label={hasListened ? "Nghe lại" : "Nghe"}
+                      pulse={!hasListened}
+                      onListenStart={() => setIsListeningNow(true)}
+                      onListenEnd={() => {
+                        setIsListeningNow(false);
+                        setHasListened(true);
+                      }}
+                    />
+                  </div>
+                  <WordPhoneticInline word={fillChecked.answer} accent={accent} showButton={false} />
                 </div>
               )}
 
               <button
                 type="button"
+                disabled={Boolean(fillChecked) && !hasListened}
                 onClick={handleCheckFill}
-                className={`w-full min-h-[48px] rounded-xl font-bold text-sm transition-all shadow-sm ${
+                className={`w-full min-h-[48px] rounded-xl font-bold text-sm transition-all shadow-sm disabled:opacity-45 disabled:cursor-not-allowed ${
                   fillChecked
                     ? "bg-slate-900 dark:bg-white text-white dark:text-slate-900"
                     : "bg-emerald-600 hover:bg-emerald-700 text-white"
                 }`}
               >
-                {fillChecked ? "Câu tiếp theo →" : "Kiểm tra đáp án"}
+                {fillChecked
+                  ? isListeningNow
+                    ? "Đang phát âm thanh..."
+                    : hasListened
+                    ? "Câu tiếp theo →"
+                    : "Nghe phát âm để chuyển tiếp →"
+                  : "Kiểm tra đáp án"}
               </button>
             </div>
           </div>
@@ -518,6 +577,60 @@ export function IdiomsModule({ studentName, onLog }: IdiomsModuleProps) {
               );
             })}
           </div>
+
+          {quizSelected !== null && (
+            <div className="space-y-2.5">
+              <div
+                className={`p-3.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 ${
+                  quizSelected === currentIdx
+                    ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300"
+                    : "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-300"
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  {quizSelected === currentIdx ? (
+                    <>
+                      <Check className="w-4 h-4 shrink-0" />
+                      <span>Chính xác! {activeItem.i}</span>
+                    </>
+                  ) : (
+                    <>
+                      <X className="w-4 h-4 shrink-0" />
+                      <span>
+                        Chưa đúng. Đáp án:{" "}
+                        <span className="font-bold underline">{activeItem.i}</span>
+                      </span>
+                    </>
+                  )}
+                </div>
+                <SpeakButton
+                  text={activeItem.i}
+                  accent={accent}
+                  compact
+                  label={hasListened ? "Nghe lại" : "Nghe"}
+                  pulse={!hasListened}
+                  onListenStart={() => setIsListeningNow(true)}
+                  onListenEnd={() => {
+                    setIsListeningNow(false);
+                    setHasListened(true);
+                  }}
+                />
+              </div>
+
+              <button
+                type="button"
+                disabled={!hasListened}
+                onClick={() => gradeCurrent(quizSelected === currentIdx)}
+                className="w-full min-h-[48px] rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-bold text-sm transition-all shadow-sm disabled:opacity-45 disabled:cursor-not-allowed"
+              >
+                {isListeningNow
+                  ? "Đang phát âm thanh..."
+                  : hasListened
+                  ? "Câu tiếp theo →"
+                  : "Nghe phát âm để chuyển tiếp →"}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </ModuleShell>

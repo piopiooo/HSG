@@ -14,19 +14,22 @@ import {
 import { STRUCTURE_GROUPS, WRITING_EXERCISES, type WritingExercise } from "../data/writing";
 import type { StudentProfile, WritingStudent } from "../types";
 import { LS_KEYS, normalizeWriting, readJson, writeJson } from "../utils/storage";
+import type { AccentCode } from "../utils/speech";
 import { ModuleShell, type KpiStat, type SegmentedTab } from "./ModuleShell";
+import { SpeakButton } from "./SpeakControls";
 
 type WrTab = "practice" | "mistakes" | "study" | "dashboard";
 type PracticeFilter = "all" | "todo" | "correct";
 
 interface WritingModuleProps {
   student: StudentProfile;
+  accent: AccentCode;
   onLog: (module: "wr", ok: boolean) => void;
 }
 
 const PAGE_SIZE = 15;
 
-export function WritingModule({ student, onLog }: WritingModuleProps) {
+export function WritingModule({ student, accent, onLog }: WritingModuleProps) {
   const [activeTab, setActiveTab] = useState<WrTab>("practice");
   const [filterMode, setFilterMode] = useState<PracticeFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -44,6 +47,7 @@ export function WritingModule({ student, onLog }: WritingModuleProps) {
   const [drafts, setDrafts] = useState<Record<number, string>>({});
   const [inlineNotices, setInlineNotices] = useState<Record<number, string>>({});
   const [revealedIds, setRevealedIds] = useState<Record<number, boolean>>({});
+  const [pendingListenIds, setPendingListenIds] = useState<Record<number, boolean>>({});
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
   // Ensure student record exists and stays synced with active student profile
@@ -68,6 +72,7 @@ export function WritingModule({ student, onLog }: WritingModuleProps) {
     });
     setDrafts(nextDrafts);
     setRevealedIds({});
+    setPendingListenIds({});
     setInlineNotices({});
   }, [activeStudent.id, student.name]);
 
@@ -181,6 +186,8 @@ export function WritingModule({ student, onLog }: WritingModuleProps) {
       return copy;
     });
 
+    setPendingListenIds((prev) => ({ ...prev, [ex.id]: true }));
+
     saveStudentProgress({
       ...activeStudent,
       progress: {
@@ -220,6 +227,14 @@ export function WritingModule({ student, onLog }: WritingModuleProps) {
       if (a.correct) nextCorrect += 1;
     });
 
+    setPendingListenIds((prev) => {
+      const next = { ...prev };
+      visibleExercises.forEach((ex) => {
+        if ((drafts[ex.id] ?? "").trim()) next[ex.id] = true;
+      });
+      return next;
+    });
+
     saveStudentProgress({
       ...activeStudent,
       progress: {
@@ -233,24 +248,30 @@ export function WritingModule({ student, onLog }: WritingModuleProps) {
   const showVisibleAnswers = () => {
     const nextDrafts = { ...drafts };
     const nextRevealed = { ...revealedIds };
+    const nextPending = { ...pendingListenIds };
     visibleExercises.forEach((ex) => {
       nextDrafts[ex.id] = ex.answer;
       nextRevealed[ex.id] = true;
+      nextPending[ex.id] = true;
     });
     setDrafts(nextDrafts);
     setRevealedIds(nextRevealed);
+    setPendingListenIds(nextPending);
   };
 
   const resetVisibleDrafts = () => {
     const nextDrafts = { ...drafts };
     const nextRevealed = { ...revealedIds };
+    const nextPending = { ...pendingListenIds };
     visibleExercises.forEach((ex) => {
       const saved = attemptedMap[ex.id];
       nextDrafts[ex.id] = saved?.answer || "";
       delete nextRevealed[ex.id];
+      delete nextPending[ex.id];
     });
     setDrafts(nextDrafts);
     setRevealedIds(nextRevealed);
+    setPendingListenIds(nextPending);
   };
 
   const shuffleExercises = () => {
@@ -274,9 +295,23 @@ export function WritingModule({ student, onLog }: WritingModuleProps) {
     });
     setDrafts({});
     setRevealedIds({});
+    setPendingListenIds({});
     setInlineNotices({});
     setConfirmResetOpen(false);
   };
+
+  const markSentenceListened = (id: number) => {
+    setPendingListenIds((prev) => {
+      if (!prev[id]) return prev;
+      const copy = { ...prev };
+      delete copy[id];
+      return copy;
+    });
+  };
+
+  const pendingListenCount = visibleExercises.filter((ex) =>
+    Boolean(pendingListenIds[ex.id])
+  ).length;
 
   const filteredStructureGroups = useMemo(() => {
     const q = structureSearch.trim().toLowerCase();
@@ -441,9 +476,17 @@ export function WritingModule({ student, onLog }: WritingModuleProps) {
                         </span>
                       </div>
 
-                      <p className="text-sm sm:text-[15px] font-medium text-slate-900 dark:text-white leading-relaxed">
-                        {ex.original}
-                      </p>
+                      <div className="flex items-start justify-between gap-2.5">
+                        <p className="text-sm sm:text-[15px] font-medium text-slate-900 dark:text-white leading-relaxed">
+                          {ex.original}
+                        </p>
+                        <SpeakButton
+                          text={ex.original}
+                          accent={accent}
+                          compact
+                          onListenEnd={() => markSentenceListened(ex.id)}
+                        />
+                      </div>
 
                       {/* Rewrite prompt + inline mobile input */}
                       <div className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 p-3 space-y-2">
@@ -498,29 +541,38 @@ export function WritingModule({ student, onLog }: WritingModuleProps) {
 
                       {!notice && (att || isRevealed) && (
                         <div
-                          className={`p-3 rounded-xl border text-xs font-semibold flex items-start gap-2 ${
+                          className={`p-3 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 ${
                             statusTone === "correct"
                               ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300"
                               : "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-300"
                           }`}
                         >
-                          {statusTone === "correct" ? (
-                            <>
-                              <Check className="w-4 h-4 shrink-0 mt-0.5" />
-                              <span>
-                                {isRevealed ? "Đáp án: " : "Chính xác! "}
-                                <strong className="font-mono">{ex.answer}</strong>
-                              </span>
-                            </>
-                          ) : (
-                            <>
-                              <X className="w-4 h-4 shrink-0 mt-0.5" />
-                              <span>
-                                Chưa đúng. Đáp án:{" "}
-                                <strong className="font-mono">{ex.answer}</strong>
-                              </span>
-                            </>
-                          )}
+                          <div className="flex items-start gap-2 min-w-0">
+                            {statusTone === "correct" ? (
+                              <>
+                                <Check className="w-4 h-4 shrink-0 mt-0.5" />
+                                <span>
+                                  {isRevealed ? "Đáp án: " : "Chính xác! "}
+                                  <strong className="font-mono">{ex.answer}</strong>
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <X className="w-4 h-4 shrink-0 mt-0.5" />
+                                <span>
+                                  Chưa đúng. Đáp án:{" "}
+                                  <strong className="font-mono">{ex.answer}</strong>
+                                </span>
+                              </>
+                            )}
+                          </div>
+                          <SpeakButton
+                            text={`${ex.prefix} ${ex.answer} ${ex.suffix}`}
+                            accent={accent}
+                            compact
+                            pulse={Boolean(pendingListenIds[ex.id])}
+                            onListenEnd={() => markSentenceListened(ex.id)}
+                          />
                         </div>
                       )}
                     </div>
@@ -540,28 +592,35 @@ export function WritingModule({ student, onLog }: WritingModuleProps) {
 
           {/* Pagination */}
           {totalPages > 1 && (
-            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-2 flex items-center justify-between gap-2">
-              <button
-                type="button"
-                disabled={safePage === 0}
-                onClick={() => setPage((p) => Math.max(0, p - 1))}
-                className="min-h-[44px] px-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 disabled:opacity-40 text-xs font-semibold flex items-center gap-1"
-              >
-                <ChevronLeft className="w-4 h-4" />
-                Trước
-              </button>
-              <span className="font-mono text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
-                Trang {safePage + 1} / {totalPages}
-              </span>
-              <button
-                type="button"
-                disabled={safePage >= totalPages - 1}
-                onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
-                className="min-h-[44px] px-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 disabled:opacity-40 text-xs font-semibold flex items-center gap-1"
-              >
-                Sau
-                <ChevronRight className="w-4 h-4" />
-              </button>
+            <div className="space-y-2">
+              {pendingListenCount > 0 && (
+                <p className="text-xs font-medium text-center text-amber-700 dark:text-amber-400">
+                  Nghe phát âm {pendingListenCount} câu vừa kiểm tra ở trên để mở khóa trang tiếp theo
+                </p>
+              )}
+              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-2 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={safePage === 0}
+                  onClick={() => setPage((p) => Math.max(0, p - 1))}
+                  className="min-h-[44px] px-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 disabled:opacity-40 text-xs font-semibold flex items-center gap-1"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  Trước
+                </button>
+                <span className="font-mono text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+                  Trang {safePage + 1} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages - 1 || pendingListenCount > 0}
+                  onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                  className="min-h-[44px] px-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 disabled:opacity-40 text-xs font-semibold flex items-center gap-1"
+                >
+                  Sau
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           )}
         </div>

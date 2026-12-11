@@ -26,15 +26,19 @@ import {
   cleanWordTokens,
   loadWfState,
   normWfAnswer,
+  parseDerivativesFromCell,
   saveWfState,
 } from "../utils/storage";
+import type { AccentCode } from "../utils/speech";
 import { ModuleShell, type KpiStat, type SegmentedTab } from "./ModuleShell";
+import { SpeakButton, WordPhoneticInline } from "./SpeakControls";
 
 type WfTab = "context" | "family" | "bank" | "report";
 type FamTarget = "full" | PosCat;
 
 interface WordFormModuleProps {
   student: StudentProfile;
+  accent: AccentCode;
   onLog: (module: "wf", ok: boolean) => void;
 }
 
@@ -50,7 +54,7 @@ const FAM_COLUMNS: { key: PosCat; label: string; shortLabel: string; color: stri
   { key: "other", label: "6. Dạng khác (tiền tố...)", shortLabel: "Dạng khác", color: "text-amber-600 dark:text-amber-400" },
 ];
 
-export function WordFormModule({ student, onLog }: WordFormModuleProps) {
+export function WordFormModule({ student, accent, onLog }: WordFormModuleProps) {
   const [wfState, setWfState] = useState<WordFormState>(() => loadWfState(student));
   const [activeTab, setActiveTab] = useState<WfTab>("context");
 
@@ -95,6 +99,14 @@ export function WordFormModule({ student, onLog }: WordFormModuleProps) {
   const [bankSearch, setBankSearch] = useState("");
   const [bankGroup, setBankGroup] = useState<string>("all");
 
+  // Audio gate state
+  const [ctxQuestionListened, setCtxQuestionListened] = useState(false);
+  const [ctxWordListened, setCtxWordListened] = useState(false);
+  const [ctxListeningNow, setCtxListeningNow] = useState(false);
+  const [wordSwitchHint, setWordSwitchHint] = useState(false);
+  const [famHasListened, setFamHasListened] = useState(false);
+  const [famListeningNow, setFamListeningNow] = useState(false);
+
   const ctxInputRef = useRef<HTMLInputElement>(null);
 
   const persistState = (next: WordFormState) => {
@@ -110,6 +122,12 @@ export function WordFormModule({ student, onLog }: WordFormModuleProps) {
     setCtxWrongSession([]);
     setCtxInput("");
     setCtxCheckedResult(null);
+    setCtxQuestionListened(false);
+    setCtxWordListened(false);
+    setCtxListeningNow(false);
+    setWordSwitchHint(false);
+    setFamHasListened(false);
+    setFamListeningNow(false);
   }, [student.name, student.cls, student.roomCode]);
 
   const currentWord = useMemo(
@@ -130,6 +148,10 @@ export function WordFormModule({ student, onLog }: WordFormModuleProps) {
     setCtxWrongSession([]);
     setCtxInput("");
     setCtxCheckedResult(null);
+    setCtxQuestionListened(false);
+    setCtxWordListened(false);
+    setCtxListeningNow(false);
+    setWordSwitchHint(false);
     setShowStudyTable(false);
     setShowHint(false);
     persistState({ ...wfState, currentSeqWordId: clamped });
@@ -158,6 +180,8 @@ export function WordFormModule({ student, onLog }: WordFormModuleProps) {
     setFamWord(chosen);
     setFamInputs({ verb: "", noun: "", person: "", adj: "", adv: "", other: "" });
     setFamEval(null);
+    setFamHasListened(false);
+    setFamListeningNow(false);
   };
 
   // Global Accuracy KPI
@@ -231,10 +255,13 @@ export function WordFormModule({ student, onLog }: WordFormModuleProps) {
   };
 
   const advanceContextQuestion = () => {
+    if (!ctxQuestionListened) return;
     const nextIdx = ctxIdx + 1;
     setCtxIdx(nextIdx);
     setCtxInput("");
     setCtxCheckedResult(null);
+    setCtxQuestionListened(false);
+    setCtxListeningNow(false);
     setShowHint(false);
 
     if (nextIdx >= ctxQuestions.length) {
@@ -507,19 +534,33 @@ export function WordFormModule({ student, onLog }: WordFormModuleProps) {
 
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                if (!ctxWordListened) {
+                  setWordSwitchHint(true);
+                  return;
+                }
                 startWord(
                   wfState.currentSeqWordId >= WORD_DB.length
                     ? 1
                     : wfState.currentSeqWordId + 1
-                )
-              }
+                );
+              }}
               aria-label="Từ tiếp theo"
-              className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 flex items-center justify-center text-slate-700 dark:text-slate-200 shrink-0"
+              className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                ctxWordListened
+                  ? "bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
+                  : "bg-slate-100/70 dark:bg-slate-800/60 text-slate-400 dark:text-slate-500"
+              }`}
             >
               <ChevronRight className="w-5 h-5" />
             </button>
           </div>
+
+          {wordSwitchHint && !ctxWordListened && (
+            <p className="text-xs font-medium text-center text-amber-700 dark:text-amber-400">
+              Hãy bấm Nghe phát âm từ gốc hoặc đáp án trước khi chuyển từ tiếp theo
+            </p>
+          )}
 
           {wfState.wrongWordIds.length > 0 && (
             <button
@@ -547,7 +588,20 @@ export function WordFormModule({ student, onLog }: WordFormModuleProps) {
                     {currentWord.vi}
                   </span>
                 </div>
-                <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 mt-1 tabular-nums">
+                <div className="mt-1">
+                  <WordPhoneticInline
+                    word={currentWord.root}
+                    accent={accent}
+                    pulseButton={!ctxWordListened && wordSwitchHint}
+                    onListenStart={() => setCtxListeningNow(true)}
+                    onListenEnd={() => {
+                      setCtxListeningNow(false);
+                      setCtxWordListened(true);
+                      setWordSwitchHint(false);
+                    }}
+                  />
+                </div>
+                <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 mt-1.5 tabular-nums">
                   {sessionCompleted
                     ? `Hoàn thành ${ctxQuestions.length}/${ctxQuestions.length} câu · Đúng ${ctxScore}`
                     : `Câu ${ctxIdx + 1} / ${ctxQuestions.length} · Đúng ${ctxScore}/${ctxDone}`}
@@ -566,17 +620,35 @@ export function WordFormModule({ student, onLog }: WordFormModuleProps) {
 
             {showStudyTable && (
               <div className="pt-2 border-t border-emerald-200/70 dark:border-emerald-800/60 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
-                {FAM_COLUMNS.map((col) => (
-                  <div
-                    key={col.key}
-                    className="p-2.5 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-emerald-100 dark:border-slate-800"
-                  >
-                    <span className={`font-bold ${col.color}`}>{col.shortLabel}: </span>
-                    <span className="text-slate-800 dark:text-slate-200">
-                      {currentWord[col.key]}
-                    </span>
-                  </div>
-                ))}
+                {FAM_COLUMNS.map((col) => {
+                  const tokens = parseDerivativesFromCell(currentWord[col.key]);
+                  return (
+                    <div
+                      key={col.key}
+                      className="p-2.5 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-emerald-100 dark:border-slate-800 flex items-start justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <span className={`font-bold ${col.color}`}>{col.shortLabel}: </span>
+                        <span className="text-slate-800 dark:text-slate-200">
+                          {currentWord[col.key]}
+                        </span>
+                      </div>
+                      {tokens.length > 0 && (
+                        <SpeakButton
+                          text={tokens[0].token}
+                          accent={accent}
+                          compact
+                          onListenStart={() => setCtxListeningNow(true)}
+                          onListenEnd={() => {
+                            setCtxListeningNow(false);
+                            setCtxWordListened(true);
+                            setWordSwitchHint(false);
+                          }}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
 
@@ -655,8 +727,11 @@ export function WordFormModule({ student, onLog }: WordFormModuleProps) {
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
-                      if (ctxCheckedResult) advanceContextQuestion();
-                      else evaluateContextAnswer();
+                      if (ctxCheckedResult) {
+                        if (ctxQuestionListened) advanceContextQuestion();
+                      } else {
+                        evaluateContextAnswer();
+                      }
                     }
                   }}
                   placeholder="Gõ dạng đúng của từ..."
@@ -725,9 +800,24 @@ export function WordFormModule({ student, onLog }: WordFormModuleProps) {
                         </>
                       )}
                     </div>
-                    <div className="text-sm font-semibold">
-                      Đáp án: <span className="font-mono font-bold">{currentQuestion.answer}</span>{" "}
-                      <span className="font-normal opacity-80">({currentQuestion.vi})</span>
+                    <div className="text-sm font-semibold flex items-center justify-between gap-2 flex-wrap">
+                      <div>
+                        Đáp án: <span className="font-mono font-bold">{currentQuestion.answer}</span>{" "}
+                        <span className="font-normal opacity-80">({currentQuestion.vi})</span>
+                      </div>
+                      <WordPhoneticInline
+                        word={currentQuestion.answer}
+                        accent={accent}
+                        buttonLabel={ctxQuestionListened ? "Nghe lại" : "Nghe"}
+                        pulseButton={!ctxQuestionListened}
+                        onListenStart={() => setCtxListeningNow(true)}
+                        onListenEnd={() => {
+                          setCtxListeningNow(false);
+                          setCtxQuestionListened(true);
+                          setCtxWordListened(true);
+                          setWordSwitchHint(false);
+                        }}
+                      />
                     </div>
                     <p className="text-xs leading-relaxed opacity-90">{currentQuestion.exp}</p>
                   </div>
@@ -735,16 +825,23 @@ export function WordFormModule({ student, onLog }: WordFormModuleProps) {
 
                 <button
                   type="button"
+                  disabled={Boolean(ctxCheckedResult) && !ctxQuestionListened}
                   onClick={
                     ctxCheckedResult ? advanceContextQuestion : evaluateContextAnswer
                   }
-                  className={`w-full min-h-[48px] rounded-xl font-bold text-sm transition-all shadow-sm ${
+                  className={`w-full min-h-[48px] rounded-xl font-bold text-sm transition-all shadow-sm disabled:opacity-45 disabled:cursor-not-allowed ${
                     ctxCheckedResult
                       ? "bg-slate-900 dark:bg-white text-white dark:text-slate-900"
                       : "bg-emerald-600 hover:bg-emerald-700 text-white"
                   }`}
                 >
-                  {ctxCheckedResult ? "Câu tiếp theo →" : "Kiểm tra đáp án"}
+                  {ctxCheckedResult
+                    ? ctxListeningNow
+                      ? "Đang phát âm thanh..."
+                      : ctxQuestionListened
+                      ? "Câu tiếp theo →"
+                      : "Nghe phát âm đáp án để chuyển tiếp →"
+                    : "Kiểm tra đáp án"}
                 </button>
               </div>
             </div>
@@ -811,8 +908,27 @@ export function WordFormModule({ student, onLog }: WordFormModuleProps) {
               )}
 
               <div className="space-y-2">
+                {!ctxWordListened && (
+                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs font-medium text-amber-800 dark:text-amber-200">
+                    <span>Nghe lại phát âm từ gốc trước khi chuyển sang từ mới</span>
+                    <SpeakButton
+                      text={currentWord.root}
+                      accent={accent}
+                      compact
+                      label="Nghe"
+                      pulse
+                      onListenStart={() => setCtxListeningNow(true)}
+                      onListenEnd={() => {
+                        setCtxListeningNow(false);
+                        setCtxWordListened(true);
+                        setWordSwitchHint(false);
+                      }}
+                    />
+                  </div>
+                )}
                 <button
                   type="button"
+                  disabled={!ctxWordListened}
                   onClick={() =>
                     startWord(
                       wfState.currentSeqWordId >= WORD_DB.length
@@ -820,9 +936,11 @@ export function WordFormModule({ student, onLog }: WordFormModuleProps) {
                         : wfState.currentSeqWordId + 1
                     )
                   }
-                  className="w-full min-h-[48px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm"
+                  className="w-full min-h-[48px] rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed text-white font-bold text-sm"
                 >
-                  Học &amp; Luyện từ tiếp theo →
+                  {ctxWordListened
+                    ? "Học & Luyện từ tiếp theo →"
+                    : "Nghe phát âm để chuyển từ tiếp theo →"}
                 </button>
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -924,6 +1042,19 @@ export function WordFormModule({ student, onLog }: WordFormModuleProps) {
                     ({famWord.vi})
                   </span>
                 </div>
+                <div className="mt-1">
+                  <WordPhoneticInline
+                    word={famWord.root}
+                    accent={accent}
+                    buttonLabel={famHasListened ? "Nghe lại" : "Nghe"}
+                    pulseButton={!famHasListened}
+                    onListenStart={() => setFamListeningNow(true)}
+                    onListenEnd={() => {
+                      setFamListeningNow(false);
+                      setFamHasListened(true);
+                    }}
+                  />
+                </div>
               </div>
 
               <button
@@ -978,9 +1109,23 @@ export function WordFormModule({ student, onLog }: WordFormModuleProps) {
                         className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 focus:border-emerald-600 font-mono text-base outline-none"
                       />
                       {res && (
-                        <p className="text-xs text-slate-600 dark:text-slate-300">
-                          <strong>Đáp án chuẩn:</strong> {res.expectedRaw}
-                        </p>
+                        <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
+                          <span>
+                            <strong>Đáp án chuẩn:</strong> {res.expectedRaw}
+                          </span>
+                          {cleanWordTokens(res.expectedRaw)[0] && (
+                            <SpeakButton
+                              text={cleanWordTokens(res.expectedRaw)[0]}
+                              accent={accent}
+                              compact
+                              onListenStart={() => setFamListeningNow(true)}
+                              onListenEnd={() => {
+                                setFamListeningNow(false);
+                                setFamHasListened(true);
+                              }}
+                            />
+                          )}
+                        </div>
                       )}
                     </div>
                   );
@@ -998,10 +1143,15 @@ export function WordFormModule({ student, onLog }: WordFormModuleProps) {
               </button>
               <button
                 type="button"
+                disabled={!famHasListened}
                 onClick={() => pickNextFamWord(famGroup, famTarget)}
-                className="min-h-[48px] rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-bold text-sm"
+                className="min-h-[48px] rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-bold text-sm disabled:opacity-45 disabled:cursor-not-allowed px-2"
               >
-                Từ tiếp theo →
+                {famListeningNow
+                  ? "Đang phát..."
+                  : famHasListened
+                  ? "Từ tiếp theo →"
+                  : "Nghe để qua từ →"}
               </button>
             </div>
           </div>
@@ -1097,6 +1247,9 @@ export function WordFormModule({ student, onLog }: WordFormModuleProps) {
                         <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
                           {w.vi}
                         </p>
+                        <div className="mt-1">
+                          <WordPhoneticInline word={w.root} accent={accent} />
+                        </div>
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">

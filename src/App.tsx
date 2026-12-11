@@ -28,6 +28,11 @@ import {
 } from "./services/cloudSync";
 import type { DailyLogMap, ModuleId, StudentProfile, XpToastState } from "./types";
 import {
+  getSavedAccent,
+  saveAccent,
+  type AccentCode,
+} from "./utils/speech";
+import {
   LS_KEYS,
   calcDayXp,
   calcStreak,
@@ -84,6 +89,7 @@ export default function App() {
   const [userRole, setUserRole] = useState<"teacher" | "student">("student");
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
+  const [accent, setAccent] = useState<AccentCode>(() => getSavedAccent());
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
@@ -280,6 +286,20 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => {
+                const next: AccentCode = accent === "en-US" ? "en-GB" : "en-US";
+                setAccent(next);
+                saveAccent(next);
+              }}
+              aria-label={`Giọng đọc: ${accent === "en-US" ? "Anh-Mỹ (US)" : "Anh-Anh (UK)"}`}
+              title="Đổi giọng đọc Anh-Mỹ / Anh-Anh"
+              className="min-h-[44px] px-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 font-mono text-xs font-bold text-slate-700 dark:text-slate-200"
+            >
+              {accent === "en-US" ? "US" : "UK"}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
               aria-label={theme === "dark" ? "Chế độ sáng" : "Chế độ tối"}
               className="min-h-[44px] min-w-[44px] -mr-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300"
@@ -302,13 +322,13 @@ export default function App() {
         ) : student ? (
           <>
             {activeModule === "id" && (
-              <IdiomsModule studentName={student.name} onLog={handleLogAttempt} />
+              <IdiomsModule studentName={student.name} accent={accent} onLog={handleLogAttempt} />
             )}
             {activeModule === "wf" && (
-              <WordFormModule student={student} onLog={handleLogAttempt} />
+              <WordFormModule student={student} accent={accent} onLog={handleLogAttempt} />
             )}
             {activeModule === "wr" && (
-              <WritingModule student={student} onLog={handleLogAttempt} />
+              <WritingModule student={student} accent={accent} onLog={handleLogAttempt} />
             )}
             {activeModule === "rp" && (
               <ReportView
