@@ -6,6 +6,8 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    // Chỉ dùng /HSG/ khi build trên GitHub Actions; AI Studio vẫn chạy bình thường
+    base: process.env.GITHUB_ACTIONS ? '/HSG/' : '/',
     plugins: [
       react(),
       tailwindcss(),
