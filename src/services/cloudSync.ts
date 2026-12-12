@@ -10,6 +10,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  type DocumentReference,
 } from "firebase/firestore";
 import { signInWithPopup, signOut, type User } from "firebase/auth";
 import { WORD_DB } from "../data/wordFormation";
@@ -161,6 +162,33 @@ function buildStudentSyncSnapshot(user: User, student: StudentProfile) {
   };
 }
 
+/**
+ * Ghi tài liệu theo kiểu "tạo trước, nếu đã tồn tại thì cập nhật".
+ * Lý do: với Rules hiện tại, updateDoc lên tài liệu CHƯA tồn tại sẽ bị
+ * permission-denied (không phải not-found), nên không thể dùng
+ * "update trước rồi create khi not-found".
+ */
+const knownExisting = new Set<string>();
+
+async function upsertDoc(
+  ref: DocumentReference,
+  createData: Record<string, unknown>,
+  updateData: Record<string, unknown>
+): Promise<void> {
+  if (!knownExisting.has(ref.path)) {
+    try {
+      await setDoc(ref, createData);
+      knownExisting.add(ref.path);
+      return;
+    } catch (createErr) {
+      // Tài liệu đã tồn tại -> rule create từ chối, chuyển sang update.
+      console.warn("Create bị từ chối, thử update:", ref.path, createErr);
+    }
+  }
+  await updateDoc(ref, updateData);
+  knownExisting.add(ref.path);
+}
+
 let syncTimer: number | null = null;
 let lastSyncHash = "";
 
@@ -187,84 +215,66 @@ export function scheduleStudentCloudSync(
 
     const profileRef = doc(db, "studentProfiles", snap.profileId);
     try {
-      await updateDoc(profileRef, {
-        studentName: snap.profilePayload.studentName,
-        studentClass: snap.profilePayload.studentClass,
-        roomCode: snap.profilePayload.roomCode,
-        idiomsMastered: snap.profilePayload.idiomsMastered,
-        wfMastered: snap.profilePayload.wfMastered,
-        wrAttempted: snap.profilePayload.wrAttempted,
-        wrCorrect: snap.profilePayload.wrCorrect,
-        totalXp: snap.profilePayload.totalXp,
-        streak: snap.profilePayload.streak,
-        lastActiveDay: snap.profilePayload.lastActiveDay,
-        wfWrongRoots: snap.profilePayload.wfWrongRoots,
-        updatedAt: serverTimestamp(),
-      });
-    } catch (err) {
-      const code = (err as { code?: string })?.code;
-      if (code === "not-found") {
-        try {
-          await setDoc(profileRef, {
-            ...snap.profilePayload,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        } catch (createErr) {
-          handleFirestoreError(
-            createErr,
-            OperationType.CREATE,
-            `studentProfiles/${snap.profileId}`
-          );
+      await upsertDoc(
+        profileRef,
+        {
+          ...snap.profilePayload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
+        {
+          studentName: snap.profilePayload.studentName,
+          studentClass: snap.profilePayload.studentClass,
+          roomCode: snap.profilePayload.roomCode,
+          idiomsMastered: snap.profilePayload.idiomsMastered,
+          wfMastered: snap.profilePayload.wfMastered,
+          wrAttempted: snap.profilePayload.wrAttempted,
+          wrCorrect: snap.profilePayload.wrCorrect,
+          totalXp: snap.profilePayload.totalXp,
+          streak: snap.profilePayload.streak,
+          lastActiveDay: snap.profilePayload.lastActiveDay,
+          wfWrongRoots: snap.profilePayload.wfWrongRoots,
+          updatedAt: serverTimestamp(),
         }
-      } else {
-        handleFirestoreError(
-          err,
-          OperationType.UPDATE,
-          `studentProfiles/${snap.profileId}`
-        );
-      }
+      );
+    } catch (err) {
+      handleFirestoreError(
+        err,
+        OperationType.WRITE,
+        `studentProfiles/${snap.profileId}`
+      );
     }
 
     if (snap.hasTodayActivity) {
       const logRef = doc(db, "studentDailyLogs", snap.logId);
       try {
-        await updateDoc(logRef, {
-          studentName: snap.dailyPayload.studentName,
-          studentClass: snap.dailyPayload.studentClass,
-          roomCode: snap.dailyPayload.roomCode,
-          idN: snap.dailyPayload.idN,
-          idR: snap.dailyPayload.idR,
-          wfN: snap.dailyPayload.wfN,
-          wfR: snap.dailyPayload.wfR,
-          wrN: snap.dailyPayload.wrN,
-          wrR: snap.dailyPayload.wrR,
-          xp: snap.dailyPayload.xp,
-          updatedAt: serverTimestamp(),
-        });
-      } catch (err) {
-        const code = (err as { code?: string })?.code;
-        if (code === "not-found") {
-          try {
-            await setDoc(logRef, {
-              ...snap.dailyPayload,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          } catch (createErr) {
-            handleFirestoreError(
-              createErr,
-              OperationType.CREATE,
-              `studentDailyLogs/${snap.logId}`
-            );
+        await upsertDoc(
+          logRef,
+          {
+            ...snap.dailyPayload,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+          {
+            studentName: snap.dailyPayload.studentName,
+            studentClass: snap.dailyPayload.studentClass,
+            roomCode: snap.dailyPayload.roomCode,
+            idN: snap.dailyPayload.idN,
+            idR: snap.dailyPayload.idR,
+            wfN: snap.dailyPayload.wfN,
+            wfR: snap.dailyPayload.wfR,
+            wrN: snap.dailyPayload.wrN,
+            wrR: snap.dailyPayload.wrR,
+            xp: snap.dailyPayload.xp,
+            updatedAt: serverTimestamp(),
           }
-        } else {
-          handleFirestoreError(
-            err,
-            OperationType.UPDATE,
-            `studentDailyLogs/${snap.logId}`
-          );
-        }
+        );
+      } catch (err) {
+        handleFirestoreError(
+          err,
+          OperationType.WRITE,
+          `studentDailyLogs/${snap.logId}`
+        );
       }
     }
 
@@ -272,10 +282,10 @@ export function scheduleStudentCloudSync(
   };
 
   if (immediate) {
-    void runSync();
+    runSync().catch((e) => console.error("Sync lỗi:", e));
   } else {
     syncTimer = window.setTimeout(() => {
-      void runSync();
+      runSync().catch((e) => console.error("Sync lỗi:", e));
     }, 1500);
   }
 }
