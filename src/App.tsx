@@ -20,11 +20,17 @@ import { WordFormModule } from "./components/WordFormModule";
 import { WritingModule } from "./components/WritingModule";
 import { auth } from "./firebase";
 import {
+  type CloudSyncStatus,
   ensureUserRoleDoc,
+  formatAuthErrorVi,
+  getCloudSyncStatus,
   hydrateOwnLogsFromCloud,
+  isAdminTeacherUser,
   scheduleStudentCloudSync,
   signInWithGoogle,
   signOutGoogle,
+  subscribeCloudSyncStatus,
+  syncStudentNow,
 } from "./services/cloudSync";
 import type { DailyLogMap, ModuleId, StudentProfile, XpToastState } from "./types";
 import {
@@ -89,7 +95,10 @@ export default function App() {
   const [userRole, setUserRole] = useState<"teacher" | "student">("student");
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
+  const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>(() => getCloudSyncStatus());
   const [accent, setAccent] = useState<AccentCode>(() => getSavedAccent());
+
+  useEffect(() => subscribeCloudSyncStatus(setSyncStatus), []);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
@@ -108,12 +117,16 @@ export default function App() {
         setUserRole("student");
         return;
       }
+      const adminFallback = isAdminTeacherUser(user);
+      if (adminFallback) {
+        setUserRole("teacher");
+      }
       void ensureUserRoleDoc(user)
         .then((role) => {
-          setUserRole(role);
+          setUserRole(adminFallback ? "teacher" : role);
         })
         .catch(() => {
-          setUserRole("student");
+          setUserRole(adminFallback ? "teacher" : "student");
         });
     });
     return unsub;
@@ -144,11 +157,7 @@ export default function App() {
     try {
       await signInWithGoogle();
     } catch (err) {
-      setAuthError(
-        err instanceof Error
-          ? err.message
-          : "Không thể đăng nhập Google. Vui lòng thử lại."
-      );
+      setAuthError(formatAuthErrorVi(err));
     } finally {
       setAuthBusy(false);
     }
@@ -235,8 +244,14 @@ export default function App() {
                 {student ? student.name : "Ôn HSG 9"}
               </div>
               <div className="text-[10px] text-slate-500 dark:text-slate-400 leading-none truncate">
-                {student?.cls ? `Lớp ${student.cls}` : "Chạm để chọn HS"}
-                {authUser ? " · Cloud" : ""}
+                {student?.cls ? `Lớp ${student.cls} · ` : ""}
+                {authUser
+                  ? syncStatus.state === "error"
+                    ? "Lỗi đồng bộ"
+                    : syncStatus.state === "syncing"
+                    ? "Đang đồng bộ..."
+                    : "Cloud"
+                  : "Chưa nối Cloud"}
               </div>
             </div>
           </button>
@@ -317,6 +332,8 @@ export default function App() {
             authUser={authUser}
             userRole={userRole}
             authBusy={authBusy}
+            authError={authError}
+            activeStudent={student}
             onGoogleSignIn={() => void handleGoogleSignIn()}
           />
         ) : student ? (
@@ -336,6 +353,8 @@ export default function App() {
                 logMap={logMap}
                 authUser={authUser}
                 userRole={userRole}
+                syncStatus={syncStatus}
+                onSyncNow={() => void syncStudentNow(authUser, student, true)}
                 onSwitchStudent={() => setLoginOpen(true)}
                 onOpenTeacherView={() => handleSelectModule("gv")}
               />
@@ -400,9 +419,11 @@ export default function App() {
           authUser={authUser}
           authBusy={authBusy}
           authError={authError}
+          syncStatus={syncStatus}
           allowClose={Boolean(student)}
           onGoogleSignIn={() => void handleGoogleSignIn()}
           onGoogleSignOut={() => void handleGoogleSignOut()}
+          onSyncNow={() => void syncStudentNow(authUser, student, true)}
           onSave={handleSaveStudent}
           onClose={() => setLoginOpen(false)}
         />

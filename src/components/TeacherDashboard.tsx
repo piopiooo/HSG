@@ -13,13 +13,23 @@ import {
 import {
   ADMIN_TEACHER_EMAIL,
   fetchTeacherTrackingData,
+  isAdminTeacherUser,
+  syncAllLocalStudentsToCloud,
 } from "../services/cloudSync";
 import type {
   CloudDailyLogRecord,
   CloudStudentSummary,
   DailyLogMap,
+  StudentProfile,
 } from "../types";
-import { calcDayXp, getDayKey, readJson } from "../utils/storage";
+import {
+  calcDayXp,
+  getDayKey,
+  LS_KEYS,
+  readJson,
+  sanitizeRoomCode,
+  toStudentSlug,
+} from "../utils/storage";
 import { ModuleShell, type KpiStat, type SegmentedTab } from "./ModuleShell";
 
 type TrackPeriod = "day" | "week" | "month";
@@ -28,6 +38,8 @@ interface TeacherDashboardProps {
   authUser: User | null;
   userRole: "teacher" | "student";
   authBusy: boolean;
+  authError: string;
+  activeStudent: StudentProfile | null;
   onGoogleSignIn: () => void;
 }
 
@@ -73,6 +85,8 @@ function collectLocalStudentsLogs(): {
 } {
   const profiles: CloudStudentSummary[] = [];
   const logs: CloudDailyLogRecord[] = [];
+  const activeMe = readJson<StudentProfile | null>(LS_KEYS.ME, null);
+
   try {
     for (let i = 0; i < localStorage.length; i += 1) {
       const k = localStorage.key(i);
@@ -81,6 +95,22 @@ function collectLocalStudentsLogs(): {
       const map = readJson<DailyLogMap>(k, {});
       const days = Object.keys(map).sort();
       if (days.length === 0) continue;
+
+      const wfMeta = readJson<{
+        studentName?: string;
+        studentClass?: string;
+        roomCode?: string;
+        masteredIds?: number[];
+      } | null>(`${LS_KEYS.WF_STATE}__${toStudentSlug(rawName)}`, null);
+
+      const isMe = activeMe && activeMe.name.trim().toLowerCase() === rawName;
+      const displayName =
+        (isMe ? activeMe.name : wfMeta?.studentName)?.trim() || rawName;
+      const studentClass =
+        (isMe ? activeMe.cls : wfMeta?.studentClass)?.trim() || "Trên máy";
+      const roomCode = sanitizeRoomCode(
+        (isMe ? activeMe.roomCode : wfMeta?.roomCode) || "LOCAL"
+      );
 
       const profileId = `local__${rawName}`;
       let totalXp = 0;
@@ -93,9 +123,9 @@ function collectLocalStudentsLogs(): {
           uid: "local",
           profileId,
           studentSlug: rawName,
-          studentName: rawName,
-          studentClass: "Trên máy",
-          roomCode: "LOCAL",
+          studentName: displayName,
+          studentClass,
+          roomCode,
           day: d,
           idN: e.id?.n || 0,
           idR: e.id?.r || 0,
@@ -111,11 +141,11 @@ function collectLocalStudentsLogs(): {
         profileId,
         uid: "local",
         studentSlug: rawName,
-        studentName: rawName,
-        studentClass: "Trên máy",
-        roomCode: "LOCAL",
+        studentName: displayName,
+        studentClass,
+        roomCode,
         idiomsMastered: 0,
-        wfMastered: 0,
+        wfMastered: Array.isArray(wfMeta?.masteredIds) ? wfMeta.masteredIds.length : 0,
         wrAttempted: 0,
         wrCorrect: 0,
         totalXp,
@@ -130,10 +160,27 @@ function collectLocalStudentsLogs(): {
   return { profiles, logs };
 }
 
+function formatReadableError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  try {
+    const parsed = JSON.parse(raw) as { error?: string; path?: string };
+    if (parsed?.error) {
+      return parsed.path
+        ? `Không thể truy cập ${parsed.path}: ${parsed.error}`
+        : parsed.error;
+    }
+  } catch {
+    // plain message
+  }
+  return raw || "Không thể tải dữ liệu lớp lúc này.";
+}
+
 export function TeacherDashboard({
   authUser,
   userRole,
   authBusy,
+  authError,
+  activeStudent,
   onGoogleSignIn,
 }: TeacherDashboardProps) {
   const [period, setPeriod] = useState<TrackPeriod>("day");
@@ -149,10 +196,16 @@ export function TeacherDashboard({
   const [cloudProfiles, setCloudProfiles] = useState<CloudStudentSummary[]>([]);
   const [cloudLogs, setCloudLogs] = useState<CloudDailyLogRecord[]>([]);
   const [loading, setLoading] = useState(false);
+  const [pushingLocal, setPushingLocal] = useState(false);
+  const [pushMessage, setPushMessage] = useState("");
   const [fetchError, setFetchError] = useState("");
   const [lastFetchedAt, setLastFetchedAt] = useState<string>("");
 
-  const isTeacherAuth = Boolean(authUser && authUser.emailVerified && userRole === "teacher");
+  const isTeacherAuth = Boolean(
+    authUser &&
+      authUser.emailVerified &&
+      (userRole === "teacher" || isAdminTeacherUser(authUser))
+  );
 
   const { rangeStart, rangeEnd, rangeLabel } = useMemo(() => {
     if (period === "day") {
@@ -203,9 +256,7 @@ export function TeacherDashboard({
         })
       );
     } catch (err) {
-      setFetchError(
-        err instanceof Error ? err.message : "Không thể tải dữ liệu lớp lúc này."
-      );
+      setFetchError(formatReadableError(err));
     } finally {
       setLoading(false);
     }
@@ -217,10 +268,44 @@ export function TeacherDashboard({
     }
   }, [isTeacherAuth, loadData]);
 
-  // Fallback to local records only when not authenticated as cloud teacher
-  const localFallback = useMemo(() => collectLocalStudentsLogs(), []);
-  const activeProfiles = isTeacherAuth ? cloudProfiles : localFallback.profiles;
-  const activeLogs = isTeacherAuth ? cloudLogs : localFallback.logs;
+  // Merge cloud records with any un-synced local browser records so nothing is hidden
+  const localFallback = useMemo(() => collectLocalStudentsLogs(), [cloudProfiles.length]);
+
+  const localUnsyncedProfiles = useMemo(() => {
+    if (!isTeacherAuth) return localFallback.profiles;
+    const cloudNames = new Set(
+      cloudProfiles.map((p) => p.studentName.trim().toLowerCase())
+    );
+    return localFallback.profiles.filter(
+      (lp) => !cloudNames.has(lp.studentName.trim().toLowerCase())
+    );
+  }, [isTeacherAuth, cloudProfiles, localFallback.profiles]);
+
+  const activeProfiles = useMemo(() => {
+    if (!isTeacherAuth) return localFallback.profiles;
+    return [...cloudProfiles, ...localUnsyncedProfiles];
+  }, [isTeacherAuth, cloudProfiles, localFallback.profiles, localUnsyncedProfiles]);
+
+  const activeLogs = useMemo(() => {
+    if (!isTeacherAuth) return localFallback.logs;
+    const unsyncedIds = new Set(localUnsyncedProfiles.map((p) => p.profileId));
+    const extraLogs = localFallback.logs.filter((l) => unsyncedIds.has(l.profileId));
+    return [...cloudLogs, ...extraLogs];
+  }, [isTeacherAuth, cloudLogs, localFallback.logs, localUnsyncedProfiles]);
+
+  const handlePushLocalToCloud = async () => {
+    if (!authUser) return;
+    setPushingLocal(true);
+    setPushMessage("");
+    const res = await syncAllLocalStudentsToCloud(authUser, activeStudent);
+    setPushingLocal(false);
+    if (res.error) {
+      setPushMessage(`Lỗi đẩy dữ liệu: ${res.error}`);
+    } else {
+      setPushMessage(`Đã đồng bộ ${res.syncedCount} hồ sơ từ máy lên Cloud.`);
+      await loadData();
+    }
+  };
 
   const roomOptions = useMemo(() => {
     const set = new Set<string>();
@@ -498,6 +583,35 @@ export function TeacherDashboard({
               </button>
             </div>
           )}
+          {authError && (
+            <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+              {authError}
+            </p>
+          )}
+        </div>
+      )}
+
+      {isTeacherAuth && localUnsyncedProfiles.length > 0 && (
+        <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="text-xs text-amber-900 dark:text-amber-200">
+            <strong>Có {localUnsyncedProfiles.length} học sinh làm trên máy này chưa lên Cloud.</strong>{" "}
+            Bấm đồng bộ để lưu chung lên bảng theo dõi trực tuyến.
+            {pushMessage && <div className="mt-1 font-semibold">{pushMessage}</div>}
+          </div>
+          <button
+            type="button"
+            disabled={pushingLocal}
+            onClick={() => void handlePushLocalToCloud()}
+            className="min-h-[40px] px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shrink-0"
+          >
+            {pushingLocal ? "Đang đồng bộ..." : "Đẩy lên Cloud"}
+          </button>
+        </div>
+      )}
+
+      {isTeacherAuth && localUnsyncedProfiles.length === 0 && pushMessage && (
+        <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 p-3 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+          {pushMessage}
         </div>
       )}
 

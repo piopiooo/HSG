@@ -5,10 +5,12 @@ import {
   Cloud,
   Flame,
   GraduationCap,
+  RefreshCw,
   Star,
   Target,
   UserRoundCheck,
 } from "lucide-react";
+import type { CloudSyncStatus } from "../services/cloudSync";
 import type { DailyLogMap, DayModuleStats, StudentProfile } from "../types";
 import { calcDayXp, calcStreak, getDayKey, sanitizeRoomCode } from "../utils/storage";
 
@@ -19,6 +21,8 @@ interface ReportViewProps {
   logMap: DailyLogMap;
   authUser: User | null;
   userRole: "teacher" | "student";
+  syncStatus: CloudSyncStatus;
+  onSyncNow: () => void;
   onSwitchStudent: () => void;
   onOpenTeacherView: () => void;
 }
@@ -40,7 +44,7 @@ function getIsoWeekRange(dayStr: string): { key: string; label: string } {
 
   const fmtShort = (x: Date) =>
     `${String(x.getDate()).padStart(2, "0")}/${String(x.getMonth() + 1).padStart(2, "0")}`;
-  const monKey = monday.toLocaleDateString("en-CA");
+  const monKey = getDayKey(monday);
   return {
     key: monKey,
     label: `${fmtShort(monday)} – ${fmtShort(sunday)}/${sunday.getFullYear()}`,
@@ -52,6 +56,8 @@ export function ReportView({
   logMap,
   authUser,
   userRole,
+  syncStatus,
+  onSyncNow,
   onSwitchStudent,
   onOpenTeacherView,
 }: ReportViewProps) {
@@ -160,29 +166,56 @@ export function ReportView({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-          <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400">
+          <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400 min-w-0">
             <Cloud
               className={`w-4 h-4 shrink-0 ${
-                authUser ? "text-emerald-600 dark:text-emerald-400" : "text-slate-400"
+                !authUser
+                  ? "text-slate-400"
+                  : syncStatus.state === "error"
+                  ? "text-rose-600 dark:text-rose-400"
+                  : "text-emerald-600 dark:text-emerald-400"
               }`}
             />
-            <span>
-              {authUser
-                ? `Đã đồng bộ Cloud (${authUser.email})`
-                : "Đang lưu trên máy · Chạm Đổi / Cloud để đăng nhập Google"}
+            <span className="truncate">
+              {!authUser
+                ? "Đang lưu trên máy · Chạm Đổi / Cloud để đăng nhập Google"
+                : syncStatus.state === "error"
+                ? `Lỗi đồng bộ: ${syncStatus.error || "Không xác định"}`
+                : syncStatus.state === "syncing"
+                ? "Đang đồng bộ lên Cloud..."
+                : syncStatus.lastSyncedAt
+                ? `Đã đồng bộ (${syncStatus.lastSyncedAt}) · ${authUser.email}`
+                : `Đã kết nối Cloud (${authUser.email})`}
             </span>
           </div>
 
-          {userRole === "teacher" && (
-            <button
-              type="button"
-              onClick={onOpenTeacherView}
-              className="min-h-[38px] px-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-semibold flex items-center gap-1.5"
-            >
-              <GraduationCap className="w-4 h-4" />
-              Mở bảng Giáo viên →
-            </button>
-          )}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {authUser && (
+              <button
+                type="button"
+                disabled={syncStatus.state === "syncing"}
+                onClick={onSyncNow}
+                className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold flex items-center gap-1.5"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${
+                    syncStatus.state === "syncing" ? "animate-spin" : ""
+                  }`}
+                />
+                Đồng bộ ngay
+              </button>
+            )}
+            {userRole === "teacher" && (
+              <button
+                type="button"
+                onClick={onOpenTeacherView}
+                className="min-h-[38px] px-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-semibold flex items-center gap-1.5"
+              >
+                <GraduationCap className="w-4 h-4" />
+                Mở bảng Giáo viên →
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

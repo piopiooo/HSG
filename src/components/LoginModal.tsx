@@ -1,6 +1,7 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import type { User } from "firebase/auth";
-import { Cloud, GraduationCap, LogOut, X } from "lucide-react";
+import { Cloud, GraduationCap, LogOut, RefreshCw, X } from "lucide-react";
+import type { CloudSyncStatus } from "../services/cloudSync";
 import type { StudentProfile } from "../types";
 import { sanitizeRoomCode } from "../utils/storage";
 
@@ -10,9 +11,11 @@ interface LoginModalProps {
   authUser: User | null;
   authBusy: boolean;
   authError: string;
+  syncStatus: CloudSyncStatus;
   allowClose?: boolean;
   onGoogleSignIn: () => void;
   onGoogleSignOut: () => void;
+  onSyncNow: () => void;
   onSave: (profile: StudentProfile) => void;
   onClose?: () => void;
 }
@@ -23,9 +26,11 @@ export function LoginModal({
   authUser,
   authBusy,
   authError,
+  syncStatus,
   allowClose = false,
   onGoogleSignIn,
   onGoogleSignOut,
+  onSyncNow,
   onSave,
   onClose,
 }: LoginModalProps) {
@@ -37,6 +42,12 @@ export function LoginModal({
     sanitizeRoomCode(initialProfile?.roomCode)
   );
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (authUser?.displayName && !name.trim()) {
+      setName(authUser.displayName);
+    }
+  }, [authUser, name]);
 
   if (!open) return null;
 
@@ -97,25 +108,54 @@ export function LoginModal({
         {/* Google Cloud Sync Box */}
         <div className="rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-3.5 space-y-2.5">
           {authUser ? (
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-400">
-                  <Cloud className="w-4 h-4 shrink-0" />
-                  <span>Đã kết nối Google Cloud</span>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                    <Cloud className="w-4 h-4 shrink-0" />
+                    <span>Đã kết nối Google Cloud</span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                    {authUser.email}
+                  </p>
                 </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                  {authUser.email}
-                </p>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {initialProfile && (
+                    <button
+                      type="button"
+                      disabled={syncStatus.state === "syncing"}
+                      onClick={onSyncNow}
+                      className="min-h-[40px] px-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-1"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${
+                          syncStatus.state === "syncing" ? "animate-spin" : ""
+                        }`}
+                      />
+                      Đồng bộ
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={authBusy}
+                    onClick={onGoogleSignOut}
+                    className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Đăng xuất
+                  </button>
+                </div>
               </div>
-              <button
-                type="button"
-                disabled={authBusy}
-                onClick={onGoogleSignOut}
-                className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 shrink-0"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                Đăng xuất
-              </button>
+              {syncStatus.state === "synced" && syncStatus.lastSyncedAt && (
+                <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                  Đã đồng bộ lên hệ thống lúc {syncStatus.lastSyncedAt}
+                </p>
+              )}
+              {syncStatus.state === "error" && syncStatus.error && (
+                <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 break-words">
+                  Lỗi đồng bộ: {syncStatus.error}
+                </p>
+              )}
             </div>
           ) : (
             <div className="space-y-2">

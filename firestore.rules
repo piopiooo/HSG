@@ -27,7 +27,9 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isVerifiedUser() && request.auth.token.email == 'kimhongaluoi@gmail.com';
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'kimhongaluoi@gmail.com';
     }
 
     function isTeacher() {
@@ -135,7 +137,11 @@ service cloud.firestore {
     }
 
     match /studentProfiles/{profileId} {
-      allow get: if isVerifiedUser() && (existing().uid == request.auth.uid || isTeacher());
+      allow get: if isVerifiedUser() && (
+        isTeacher()
+        || (resource != null && existing().uid == request.auth.uid)
+        || (resource == null && profileId.size() > request.auth.uid.size() + 2 && profileId[0:request.auth.uid.size() + 2] == (request.auth.uid + '__'))
+      );
       allow list: if isVerifiedUser() && (isTeacher() || resource.data.uid == request.auth.uid);
       allow create: if isVerifiedUser()
         && isValidId(profileId)
@@ -163,7 +169,11 @@ service cloud.firestore {
     }
 
     match /studentDailyLogs/{logId} {
-      allow get: if isVerifiedUser() && (existing().uid == request.auth.uid || isTeacher());
+      allow get: if isVerifiedUser() && (
+        isTeacher()
+        || (resource != null && existing().uid == request.auth.uid)
+        || (resource == null && logId.size() > request.auth.uid.size() + 2 && logId[0:request.auth.uid.size() + 2] == (request.auth.uid + '__'))
+      );
       allow list: if isVerifiedUser() && (isTeacher() || resource.data.uid == request.auth.uid);
       allow create: if isVerifiedUser()
         && isValidId(logId)
